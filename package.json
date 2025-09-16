@@ -2,6 +2,8 @@
   "name": "tobacco-face-app",
   "private": true,
   "version": "0.0.0",
+  "description": "Educational tobacco effects visualization app",
+  "main": "server.js",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,8 +12,18 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "form-data": "^4.0.0",
+    "formdata-node": "^6.0.3",
+    "multer": "^1.4.5-lts.1",
+    "node-fetch": "^2.6.7",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "selfsigned": "^2.1.1",
+    "sharp": "^0.34.3",
+    "dotenv": "^16.3.1",
+    "undici": "^5.22.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.33.0",
@@ -23,5 +35,14 @@
     "eslint-plugin-react-refresh": "^0.4.20",
     "globals": "^16.3.0",
     "vite": "^7.1.2"
-  }
+  },
+  "keywords": [
+    "tobacco",
+    "health",
+    "education",
+    "face",
+    "effects"
+  ],
+  "author": "Your Name",
+  "license": "MIT"
 }

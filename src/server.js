@@ -1,115 +1,124 @@
-// server.js - Express server with HTTPS support
-const express = require('express');
-const https = require('https');
-const fs = require('fs');
-const path = require('path');
-const multer = require('multer');
-const fetch = require('node-fetch');
-const FormData = require('form-data');
+// backend/server.js - Express server for API endpoints
+import 'dotenv/config';
+import express from 'express';
+import multer from 'multer';
+import cors from 'cors';
+import undici from 'undici';
+import sharp from 'sharp';
+import { Blob } from 'buffer';
+
+const { fetch, FormData } = undici;
 
 const app = express();
-const port = 3000;
+const port = 3001;
 
 // Middleware
-app.use(express.static('public'));
+app.use(cors());
 app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Configure multer for file uploads
 const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
+const upload = multer({ 
+  storage: storage,
+  limits: {
+    fileSize: 10 * 1024 * 1024 // 10MB limit
+  }
+});
 
-// Your OpenAI API key
-const OPENAI_API_KEY = '';
+// Your OpenAI API key - REPLACE THIS WITH YOUR NEW KEY
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY ;
 
-// Serve the main HTML file
-app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+// Health check endpoint
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
 // API endpoint to process images with OpenAI
 app.post('/api/process-image', upload.single('image'), async (req, res) => {
+  console.log('Received image processing request');
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No image file provided' });
     }
-
-    const formData = new FormData();
-    formData.append('image', req.file.buffer, {
-      filename: 'face.jpg',
-      contentType: 'image/jpeg'
+    console.log('File received:', {
+      originalname: req.file.originalname,
+      mimetype: req.file.mimetype,
+      size: req.file.size
     });
-    formData.append('prompt', 'Show the effects of long-term tobacco use on this face, including gum disease, oral lesions around lips, yellowed teeth, premature wrinkles, aged skin, and oral cancer indicators. Make it educational and realistic while maintaining the person\'s identity.');
+    if (!req.file.mimetype.startsWith('image/')) {
+      return res.status(400).json({ error: 'File must be an image' });
+    }
+    if (!OPENAI_API_KEY || OPENAI_API_KEY.includes('your-api-key-here')) {
+      console.log('OpenAI API key not configured, skipping API call');
+      return res.status(500).json({ 
+        error: 'OpenAI API key not configured',
+        fallback: true 
+      });
+    }
+    // Convert to PNG and resize to 1024x1024 for DALL·E edits
+    let pngBuffer;
+    try {
+      pngBuffer = await sharp(req.file.buffer)
+        .resize(1024, 1024, { fit: 'cover' })
+        .ensureAlpha()
+        .png()
+        .toBuffer();
+    } catch (imgErr) {
+      console.error('Image conversion error:', imgErr);
+      return res.status(500).json({ error: 'Failed to process image for DALL·E', fallback: true });
+    }
+    const formData = new FormData();
+    formData.append('image', new Blob([pngBuffer], { type: 'image/png' }), 'face.png');
+    formData.append('prompt', "Edit this photo to make the person appear visibly older, with duller skin, yellowed teeth, and tired eyes, as a simulation of the effects of unhealthy lifestyle choices, for educational purposes.");
     formData.append('n', '1');
     formData.append('size', '1024x1024');
-
+    console.log('Calling OpenAI DALL·E edit API...');
     const response = await fetch('https://api.openai.com/v1/images/edits', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${OPENAI_API_KEY}`,
-        ...formData.getHeaders()
       },
       body: formData
     });
-
     if (!response.ok) {
       const errorData = await response.text();
-      console.error('OpenAI API Error:', errorData);
-      return res.status(500).json({ error: 'Failed to process image with OpenAI API' });
+      console.error('OpenAI API Error:', response.status, errorData);
+      return res.status(500).json({ 
+        error: `OpenAI API Error: ${response.status}`,
+        details: errorData,
+        fallback: true
+      });
     }
-
     const result = await response.json();
-    
+    console.log('OpenAI API Response:', result);
     if (result.data && result.data.length > 0) {
-      res.json({ success: true, imageUrl: result.data[0].url });
+      res.json({ 
+        success: true, 
+        imageUrl: result.data[0].url,
+        source: 'openai'
+      });
     } else {
-      res.status(500).json({ error: 'No image returned from API' });
+      console.log('No image data returned from OpenAI');
+      res.status(500).json({ 
+        error: 'No image returned from API',
+        fallback: true 
+      });
     }
   } catch (error) {
     console.error('Error processing image:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(500).json({ 
+      error: 'Internal server error',
+      details: error.message,
+      fallback: true 
+    });
   }
 });
 
-// Create HTTPS certificates (self-signed for development)
-const createCertificates = () => {
-  const selfsigned = require('selfsigned');
-  const attrs = [{ name: 'commonName', value: 'localhost' }];
-  const pems = selfsigned.generate(attrs, { days: 365 });
-  
-  fs.writeFileSync('server-key.pem', pems.private);
-  fs.writeFileSync('server-cert.pem', pems.cert);
-};
-
 // Start server
-const startServer = () => {
-  try {
-    // Check if certificates exist, if not create them
-    if (!fs.existsSync('server-key.pem') || !fs.existsSync('server-cert.pem')) {
-      console.log('Creating SSL certificates...');
-      createCertificates();
-    }
-
-    const options = {
-      key: fs.readFileSync('server-key.pem'),
-      cert: fs.readFileSync('server-cert.pem')
-    };
-
-    https.createServer(options, app).listen(port, () => {
-      console.log(`🚀 HTTPS Server running at https://localhost:${port}`);
-      console.log(`📱 Camera access enabled with HTTPS`);
-      console.log(`⚠️  Accept the security certificate warning in your browser`);
-    });
-  } catch (error) {
-    console.error('Error starting HTTPS server:', error);
-    console.log('Falling back to HTTP server (camera may not work)...');
-    
-    // Fallback to HTTP
-    app.listen(port, () => {
-      console.log(`🚀 HTTP Server running at http://localhost:${port}`);
-      console.log(`⚠️  Camera may not work without HTTPS`);
-    });
-  }
-};
-
-startServer();
+app.listen(port, () => {
+  console.log(`🚀 Backend API server running at http://localhost:${port}`);
+  console.log(`🔌 API endpoints:`);
+  console.log(`   GET  /api/health - Health check`);
+  console.log(`   POST /api/process-image - Process tobacco effects`);
+  console.log(`⚠️  Remember to update your OpenAI API key!`);
+});
